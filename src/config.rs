@@ -26,6 +26,9 @@ pub struct Config {
     pub wezterm: Option<PathBuf>,
     pub wt: Option<PathBuf>,
     pub dusktty: Option<PathBuf>,
+    /// `dusktty_ssh = plink`: run plink in the dusktty pane instead of its built-in SSH,
+    /// for what the built-in one can't take (saved sessions, -i, -L, ...).
+    pub dusktty_plink: bool,
     /// Keep plink's "Access granted. Press Return to begin session." prompt.
     /// Off by default, matching how a PuTTY window goes straight into the session.
     pub access_prompt: bool,
@@ -33,7 +36,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { terminal: Terminal::WezTerm, plink: None, wezterm: None, wt: None, dusktty: None, access_prompt: false }
+        Config { terminal: Terminal::WezTerm, plink: None, wezterm: None, wt: None, dusktty: None, dusktty_plink: false, access_prompt: false }
     }
 }
 
@@ -106,6 +109,17 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "wezterm" => cfg.wezterm = Some(PathBuf::from(value)),
             "wt" => cfg.wt = Some(PathBuf::from(value)),
             "dusktty" => cfg.dusktty = Some(PathBuf::from(value)),
+            "dusktty_ssh" => {
+                cfg.dusktty_plink = match value.to_ascii_lowercase().as_str() {
+                    "builtin" => false,
+                    "plink" => true,
+                    other => {
+                        return Err(format!(
+                            "{n}번째 줄: dusktty_ssh 값 `{other}` 은(는) 쓸 수 없습니다 (builtin 또는 plink)."
+                        ))
+                    }
+                }
+            }
             "access_prompt" => {
                 cfg.access_prompt = match value.to_ascii_lowercase().as_str() {
                     "on" | "true" | "yes" => true,
@@ -177,6 +191,10 @@ mod tests {
         let cfg = parse("terminal = DuskTTY\ndusktty = D:\\Apps\\dusktty\\dusktty.exe").unwrap();
         assert_eq!(cfg.terminal, Terminal::Dusktty);
         assert_eq!(cfg.dusktty, Some(PathBuf::from("D:\\Apps\\dusktty\\dusktty.exe")));
+        assert!(!cfg.dusktty_plink);
+        assert!(parse("dusktty_ssh = Plink").unwrap().dusktty_plink);
+        assert!(!parse("dusktty_ssh = builtin").unwrap().dusktty_plink);
+        assert!(parse("dusktty_ssh = ssh").is_err());
     }
 
     #[test]

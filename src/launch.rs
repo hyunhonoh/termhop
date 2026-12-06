@@ -70,21 +70,11 @@ pub fn plan(cfg: &Config, putty_args: &[String]) -> Result<Vec<Step>, String> {
     if cfg.terminal == Terminal::Dusktty {
         return dusktty_plan(cfg, putty_args);
     }
-    let plink_args = &plink_args(putty_args);
-    // Checked up front: a missing program would otherwise only flash an error inside a tab.
-    let plink = require(
-        cfg.plink.as_deref(),
-        "plink",
-        &[r"C:\Program Files\PuTTY\plink.exe"],
+    let command = plink_command(
+        cfg,
+        putty_args,
         "plink를 찾지 못했습니다.\nPuTTY를 설치하거나 termhop.conf에 `plink = <경로>`를 적어 주세요.",
     )?;
-    let mut command = vec![plink.to_string_lossy().into_owned()];
-    // A PuTTY window goes straight into the session after an automatic login; plink
-    // instead waits for Return at "Access granted" unless told not to.
-    if !cfg.access_prompt && !plink_args.iter().any(|a| a == NO_ACCESS_PROMPT) {
-        command.push(NO_ACCESS_PROMPT.to_string());
-    }
-    command.extend(plink_args.iter().cloned());
 
     Ok(match cfg.terminal {
         Terminal::WezTerm => {
@@ -117,10 +107,34 @@ pub fn plan(cfg: &Config, putty_args: &[String]) -> Result<Vec<Step>, String> {
     })
 }
 
-/// dusktty logs in with its built-in SSH and opens its own window; it has no way to add a
-/// tab to one that is already open.
+/// plink and its arguments, for a terminal to run.
+fn plink_command(cfg: &Config, putty_args: &[String], not_found: &str) -> Result<Vec<String>, String> {
+    let plink_args = plink_args(putty_args);
+    // Checked up front: a missing program would otherwise only flash an error inside a tab.
+    let plink = require(cfg.plink.as_deref(), "plink", &[r"C:\Program Files\PuTTY\plink.exe"], not_found)?;
+    let mut command = vec![plink.to_string_lossy().into_owned()];
+    // A PuTTY window goes straight into the session after an automatic login; plink
+    // instead waits for Return at "Access granted" unless told not to.
+    if !cfg.access_prompt && !plink_args.iter().any(|a| a == NO_ACCESS_PROMPT) {
+        command.push(NO_ACCESS_PROMPT.to_string());
+    }
+    command.extend(plink_args);
+    Ok(command)
+}
+
+/// dusktty opens its own window each time; it has no way to add a tab to one that is
+/// already open. It logs in with its built-in SSH, or with `dusktty_ssh = plink` runs
+/// plink in its pane (`-e`, which starts the program directly, not through cmd).
 fn dusktty_plan(cfg: &Config, putty_args: &[String]) -> Result<Vec<Step>, String> {
-    check_dusktty_args(putty_args)?;
+    let args = if cfg.dusktty_plink {
+        let not_found = "termhop.conf에 `dusktty_ssh = plink`가 있어 plink가 필요한데 찾지 못했습니다.\n\
+                         PuTTY를 설치하거나 `plink = <경로>`를 적어 주세요. \
+                         그 줄을 지우면 dusktty 내장 SSH로 접속합니다.";
+        with_prefix(&["-e"], &plink_command(cfg, putty_args, not_found)?)
+    } else {
+        check_dusktty_args(putty_args)?;
+        putty_args.to_vec()
+    };
     let dusktty = match cfg.dusktty.as_deref() {
         Some(p) => check_explicit(p, "dusktty")?,
         // dusktty ships as a zip with no installer, so also look next to termhop.
@@ -131,7 +145,7 @@ fn dusktty_plan(cfg: &Config, putty_args: &[String]) -> Result<Vec<Step>, String
                 .to_string()
         })?,
     };
-    Ok(vec![Step { program: dusktty, args: putty_args.to_vec(), wait: false }])
+    Ok(vec![Step { program: dusktty, args, wait: false }])
 }
 
 /// dusktty opens a plain local shell, with a notice, when it can't read the address; from a
@@ -143,7 +157,7 @@ fn check_dusktty_args(args: &[String]) -> Result<(), String> {
         Err(format!(
             "dusktty로는 열 수 없는 접속입니다 ({position}번째 인자: {what}).\n\
              dusktty는 -l, -pw, -P, [사용자@]호스트만 받습니다.\n\
-             이런 접속은 termhop.conf에서 `terminal = wezterm` 또는 `wt`로 바꾸면 plink가 처리합니다."
+             이런 접속은 termhop.conf에 `dusktty_ssh = plink`를 적으면 dusktty 안에서 plink가 처리합니다(PuTTY 설치 필요)."
         ))
     };
     let no_host = || Err("접속할 서버 주소가 없습니다.\n런처에 서버 주소가 설정돼 있는지 확인해 주세요.".to_string());
@@ -176,7 +190,7 @@ fn check_dusktty_args(args: &[String]) -> Result<(), String> {
             return Err(format!(
                 "서버 주소 뒤에 인자가 더 있습니다 ({position}번째).\n\
                  비밀번호에 공백이 있으면 런처가 따옴표 없이 넘겼을 수 있습니다.\n\
-                 원격 명령까지 넘기는 런처라면 termhop.conf에서 `terminal = wezterm` 또는 `wt`로 바꾸세요."
+                 원격 명령까지 넘기는 런처라면 termhop.conf에 `dusktty_ssh = plink`를 적어 주세요(PuTTY 설치 필요)."
             ));
         } else {
             host = Some(!arg.is_empty() && !arg.rsplit_once('@').is_some_and(|(_, h)| h.is_empty()));
@@ -480,6 +494,26 @@ mod tests {
         assert!(plan(&cfg, &s(&["-P", "65535", "host"])).is_ok());
         assert!(err(&["-l", "u"]).contains("서버 주소"));
         assert!(err(&["-pw"]).contains("-pw 뒤에 값이 없습니다"));
+    }
+
+    #[test]
+    fn dusktty_can_run_plink_in_its_pane() {
+        let exe = existing();
+        let p = exe.to_string_lossy().into_owned();
+        let cfg = Config {
+            terminal: Terminal::Dusktty,
+            dusktty_plink: true,
+            dusktty: Some(exe.clone()),
+            plink: Some(exe.clone()),
+            ..Config::default()
+        };
+        // What the built-in SSH can't take goes to plink as it would in WezTerm.
+        let steps = plan(&cfg, &s(&["@work"])).unwrap();
+        assert_eq!(steps, vec![Step { program: exe, args: s(&["-e", &p, "-no-antispoof", "-load", "work"]), wait: false }]);
+        let steps = plan(&cfg, &s(&["-i", "k.ppk", "-pw", "a b&c", "host"])).unwrap();
+        assert_eq!(steps[0].args, s(&["-e", &p, "-no-antispoof", "-ssh", "-i", "k.ppk", "-pw", "a b&c", "host"]));
+        let cfg = Config { plink: Some("/no/such/plink".into()), ..cfg };
+        assert!(plan(&cfg, &s(&["host"])).unwrap_err().contains("/no/such/plink"));
     }
 
     #[test]

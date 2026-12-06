@@ -3,7 +3,7 @@
 PuTTY를 실행하도록 되어 있는 런처(웹 접속 버튼, 접속 관리 도구 등)에서 넘어오는 인자를 그대로 받아,
 **WezTerm** 또는 **Windows Terminal**의 새 탭에서 세션을 엽니다. 실제 접속은 PuTTY의 명령줄 버전인
 **plink**가 하므로, PuTTY로 되던 접속은 그대로 됩니다.
-설정에서 **[dusktty](https://github.com/hyunhonoh/dusktty)**를 고르면 plink 없이 dusktty가 직접 접속합니다(아래 "dusktty로 열기").
+설정에서 **[dusktty](https://github.com/hyunhonoh/dusktty)**를 고르면 plink 없이 dusktty가 직접 접속합니다. 원하면 dusktty 안에서 plink로도 열 수 있습니다(아래 "dusktty로 열기").
 
 ```
 런처 ──(-l user -P 22 -pw ... host)──▶ termhop ──▶ WezTerm 새 탭 ─▶ plink -ssh -l user -P 22 ... host
@@ -71,9 +71,26 @@ dusktty가 PATH에 있어도 이 줄이 없으면 쓰지 않습니다(기본은 
 - `-pw`가 없으면 Pageant·Windows OpenSSH 에이전트와 `~\.ssh`의 키를 먼저 써 보고, 안 되면 창 안에서 비밀번호를 묻습니다.
 - `%USERPROFILE%\.ssh\config`가 적용되므로, 거기 있는 `Host` 항목이 사용자 이름이나 실제 주소를 바꿀 수 있습니다.
 
-dusktty가 받는 옵션은 `-l`, `-pw`, `-P`, `[사용자@]호스트`뿐입니다(`-ssh`, `-batch` 같은 plink 조정 옵션은 무시).
+dusktty의 내장 SSH가 받는 옵션은 `-l`, `-pw`, `-P`, `[사용자@]호스트`뿐입니다(`-ssh`, `-batch` 같은 plink 조정 옵션은 무시).
 저장된 세션(`@이름`, `-load`), 키 파일(`-i`), 포트 전달(`-L`) 등이 넘어오면 dusktty를 띄우지 않고 오류 창으로 알립니다.
-이런 접속은 `terminal = wezterm` 또는 `wt`로 쓰세요.
+
+### dusktty 안에서 plink로 열기
+
+런처가 저장된 세션·키 파일(`-i`)·포트 전달 등을 넘기거나, PuTTY의 서버 키 기록을 그대로 쓰고 싶으면
+`dusktty_ssh = plink`를 적습니다. dusktty 창 안에서 plink가 실행되어 WezTerm·Windows Terminal과 똑같이
+모든 인자를 받습니다(PuTTY 설치 필요).
+
+- 이때는 Windows 콘솔(ConPTY)을 거치므로, `screen` 같은 전체 화면 프로그램은 내장 SSH보다 줄이 어긋날 수 있습니다.
+- 처음 접속하는 서버는 plink가 `Store key in cache?`를 묻습니다(위 "처음 접속할 때"와 같음).
+- dusktty 0.1.11 이상을 쓰세요. 그보다 오래된 dusktty는 이렇게 연 창을 닫거나 끝낼 때 dusktty가 저장해 둔 창 배치(다음 실행 때
+  되살리는 창)를 지우거나 이 창으로 덮어씁니다.
+- plink가 5초 안에 실패로 끝나면 dusktty가 창을 닫지 않고 메시지를 남겨 둡니다. 비밀번호를 여러 번 틀리는 등
+  5초가 지난 뒤 끝나면 창이 바로 닫힙니다.
+
+```ini
+terminal = dusktty
+dusktty_ssh = plink
+```
 
 ## 설정 (선택)
 
@@ -84,8 +101,11 @@ dusktty가 받는 옵션은 `-l`, `-pw`, `-P`, `[사용자@]호스트`뿐입니�
 # wezterm(기본), wt 또는 dusktty
 terminal = wezterm
 
+# terminal = dusktty일 때 접속 방식: builtin(기본, dusktty 내장 SSH) 또는 plink
+# dusktty_ssh = plink
+
 # 로그인 뒤 "Press Return to begin session"에서 Enter를 눌러야 세션이 시작되게 하려면 on
-# (기본 off: PuTTY처럼 바로 들어갑니다)
+# (기본 off: PuTTY처럼 바로 들어갑니다. plink로 접속할 때만 적용)
 # access_prompt = on
 
 # 자동으로 못 찾을 때만 경로를 적습니다
