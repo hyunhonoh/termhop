@@ -1,7 +1,7 @@
 # termhop — next 브랜치 (2단계 시험판)
 
 > 이 브랜치는 개발 중인 **termhop-next** 시험판입니다.
-> 지금 쓸 수 있는 1단계(PuTTY 인자를 받아 WezTerm/Windows Terminal에서 plink로 여는 런처)의 설명은
+> 지금 쓸 수 있는 1단계(PuTTY 인자를 받아 WezTerm/Windows Terminal에서 plink로, 또는 dusktty로 여는 런처)의 설명은
 > [main 브랜치 README](https://github.com/hyunhonoh/termhop/tree/main#readme)를 보세요. 1단계 코드는 이 브랜치에도 그대로 있습니다(`src/`).
 
 ## 왜 만드나

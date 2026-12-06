@@ -14,6 +14,8 @@ pub const FILE_NAME: &str = "termhop.conf";
 pub enum Terminal {
     WezTerm,
     WindowsTerminal,
+    /// dusktty connects by itself (built-in SSH), so no plink is involved.
+    Dusktty,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +25,7 @@ pub struct Config {
     pub plink: Option<PathBuf>,
     pub wezterm: Option<PathBuf>,
     pub wt: Option<PathBuf>,
+    pub dusktty: Option<PathBuf>,
     /// Keep plink's "Access granted. Press Return to begin session." prompt.
     /// Off by default, matching how a PuTTY window goes straight into the session.
     pub access_prompt: bool,
@@ -30,7 +33,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { terminal: Terminal::WezTerm, plink: None, wezterm: None, wt: None, access_prompt: false }
+        Config { terminal: Terminal::WezTerm, plink: None, wezterm: None, wt: None, dusktty: None, access_prompt: false }
     }
 }
 
@@ -91,14 +94,18 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 cfg.terminal = match value.to_ascii_lowercase().as_str() {
                     "wezterm" => Terminal::WezTerm,
                     "wt" | "windows-terminal" => Terminal::WindowsTerminal,
+                    "dusktty" => Terminal::Dusktty,
                     other => {
-                        return Err(format!("{n}번째 줄: terminal 값 `{other}` 은(는) 쓸 수 없습니다 (wezterm 또는 wt)."))
+                        return Err(format!(
+                            "{n}번째 줄: terminal 값 `{other}` 은(는) 쓸 수 없습니다 (wezterm, wt 또는 dusktty)."
+                        ))
                     }
                 }
             }
             "plink" => cfg.plink = Some(PathBuf::from(value)),
             "wezterm" => cfg.wezterm = Some(PathBuf::from(value)),
             "wt" => cfg.wt = Some(PathBuf::from(value)),
+            "dusktty" => cfg.dusktty = Some(PathBuf::from(value)),
             "access_prompt" => {
                 cfg.access_prompt = match value.to_ascii_lowercase().as_str() {
                     "on" | "true" | "yes" => true,
@@ -163,6 +170,13 @@ mod tests {
         assert!(parse("access_prompt = on").unwrap().access_prompt);
         assert!(!parse("access_prompt = OFF").unwrap().access_prompt);
         assert!(parse("access_prompt = maybe").is_err());
+    }
+
+    #[test]
+    fn reads_dusktty_terminal_and_path() {
+        let cfg = parse("terminal = DuskTTY\ndusktty = D:\\Apps\\dusktty\\dusktty.exe").unwrap();
+        assert_eq!(cfg.terminal, Terminal::Dusktty);
+        assert_eq!(cfg.dusktty, Some(PathBuf::from("D:\\Apps\\dusktty\\dusktty.exe")));
     }
 
     #[test]
