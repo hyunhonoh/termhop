@@ -1,5 +1,6 @@
 //! termhop: receives PuTTY-style launch arguments and opens the session as a tab
-//! in WezTerm or Windows Terminal, with plink doing the connection.
+//! in WezTerm or Windows Terminal, with plink doing the connection, or in dusktty,
+//! which connects with its own SSH.
 //!
 //! Point whatever launches PuTTY at this executable instead.
 
@@ -27,7 +28,7 @@ fn main() -> ExitCode {
 
     let result = Config::load()
         .map_err(|e| format!("설정 파일을 읽지 못했습니다.\n\n{e}"))
-        .and_then(|cfg| launch::plan(&cfg, &launch::plink_args(&args)));
+        .and_then(|cfg| launch::plan(&cfg, &args));
     let steps = match result {
         Ok(steps) => steps,
         Err(e) => return fail(&e),
@@ -48,10 +49,11 @@ fn usage() -> String {
     let paths: Vec<String> = config::candidate_paths().iter().map(|p| format!("  {}", p.display())).collect();
     format!(
         "termhop {}\n\
-         PuTTY 대신 실행되어, 같은 접속을 WezTerm 또는 Windows Terminal 탭에서 엽니다.\n\n\
+         PuTTY 대신 실행되어, 같은 접속을 WezTerm·Windows Terminal 탭이나 dusktty 창에서 엽니다.\n\n\
          사용법: termhop [PuTTY 인자]\n\
          예: termhop -l user -P 22 example.com\n\n\
          실행하지 않고 명령만 보기: {DRY_RUN_FLAG}\n\n\
+         터미널 선택: termhop.conf의 terminal = wezterm | wt | dusktty\n\n\
          설정 파일 위치 (먼저 찾는 순서):\n{}",
         env!("CARGO_PKG_VERSION"),
         paths.join("\n")

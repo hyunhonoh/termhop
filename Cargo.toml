@@ -2,7 +2,7 @@
 name = "termhop"
 version = "0.1.1"
 edition = "2021"
-description = "Take PuTTY-style launch arguments and open the session as a tab in WezTerm or Windows Terminal (via plink)"
+description = "Take PuTTY-style launch arguments and open the session as a tab in WezTerm or Windows Terminal (via plink), or in dusktty"
 license = "MIT"
 repository = "https://github.com/hyunhonoh/termhop"
 readme = "README.md"

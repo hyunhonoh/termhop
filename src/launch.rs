@@ -1,7 +1,9 @@
-//! Turns PuTTY-style arguments into a launch plan: plink running inside a terminal tab.
+//! Turns PuTTY-style arguments into a launch plan: plink running inside a terminal tab,
+//! or dusktty connecting by itself.
 //!
 //! plink accepts the same command line as PuTTY (`-l`, `-P`, `-pw`, `-i`, `-load`, ...),
 //! so the arguments are passed through unchanged. Only the protocol is made explicit.
+//! dusktty takes PuTTY's SSH login options only, so those are checked before it starts.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,28 @@ const PROTOCOL_FLAGS: &[&str] = &["-ssh", "-ssh-connection", "-telnet", "-rlogin
 
 /// plink flag that skips the "Access granted. Press Return to begin session." prompt.
 const NO_ACCESS_PROMPT: &str = "-no-antispoof";
+
+/// PuTTY options dusktty reads, each followed by a value.
+const DUSKTTY_VALUE_FLAGS: &[&str] = &["-l", "-pw", "-P"];
+
+/// PuTTY/plink options dusktty accepts and ignores (its `args::IGNORED`).
+const DUSKTTY_IGNORED_FLAGS: &[&str] =
+    &["-ssh", "-2", "-4", "-6", "-v", "-batch", "-no-antispoof", "-t", "-agent", "-noagent", "-a", "-A", "-x", "-X", "-C"];
+
+/// PuTTY options dusktty doesn't take, named in the refusal. Any other word that looks like
+/// an option is named by position only (see `check_dusktty_args`).
+const PUTTY_ONLY_FLAGS: &[(&str, &str)] = &[
+    ("-load", "저장된 세션"),
+    ("-i", "키 파일"),
+    ("-L", "포트 전달"),
+    ("-R", "포트 전달"),
+    ("-D", "포트 전달"),
+    ("-m", "원격 명령 파일"),
+    ("-telnet", "telnet 접속"),
+    ("-rlogin", "rlogin 접속"),
+    ("-raw", "raw 접속"),
+    ("-serial", "시리얼 접속"),
+];
 
 /// How long to wait for `wezterm cli spawn` before giving up on the running window.
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,7 +66,11 @@ pub struct Step {
     pub wait: bool,
 }
 
-pub fn plan(cfg: &Config, plink_args: &[String]) -> Result<Vec<Step>, String> {
+pub fn plan(cfg: &Config, putty_args: &[String]) -> Result<Vec<Step>, String> {
+    if cfg.terminal == Terminal::Dusktty {
+        return dusktty_plan(cfg, putty_args);
+    }
+    let plink_args = &plink_args(putty_args);
     // Checked up front: a missing program would otherwise only flash an error inside a tab.
     let plink = require(
         cfg.plink.as_deref(),
@@ -75,6 +103,7 @@ pub fn plan(cfg: &Config, plink_args: &[String]) -> Result<Vec<Step>, String> {
                 Step { program: gui, args: with_prefix(&["start", "--"], &command), wait: false },
             ]
         }
+        Terminal::Dusktty => unreachable!("handled above"),
         Terminal::WindowsTerminal => {
             let wt = match cfg.wt.as_deref() {
                 Some(p) => check_explicit(p, "wt")?,
@@ -86,6 +115,83 @@ pub fn plan(cfg: &Config, plink_args: &[String]) -> Result<Vec<Step>, String> {
             vec![Step { program: wt, args: with_prefix(&["-w", "0", "new-tab", "--"], &command), wait: false }]
         }
     })
+}
+
+/// dusktty logs in with its built-in SSH and opens its own window; it has no way to add a
+/// tab to one that is already open.
+fn dusktty_plan(cfg: &Config, putty_args: &[String]) -> Result<Vec<Step>, String> {
+    check_dusktty_args(putty_args)?;
+    let dusktty = match cfg.dusktty.as_deref() {
+        Some(p) => check_explicit(p, "dusktty")?,
+        // dusktty ships as a zip with no installer, so also look next to termhop.
+        None => find_in_path("dusktty").or_else(beside_termhop).ok_or_else(|| {
+            "dusktty를 찾지 못했습니다.\n\
+             https://github.com/hyunhonoh/dusktty/releases 에서 받은 dusktty.exe를 termhop.exe와 같은 폴더에 두거나, \
+             termhop.conf에 `dusktty = <경로>`를 적어 주세요."
+                .to_string()
+        })?,
+    };
+    Ok(vec![Step { program: dusktty, args: putty_args.to_vec(), wait: false }])
+}
+
+/// dusktty opens a plain local shell, with a notice, when it can't read the address; from a
+/// launcher's connect button that looks like a connection that went nowhere. Refuse here
+/// instead. Unknown words are named by position only: a password with a space in it that
+/// the launcher didn't quote leaves pieces that can look like options.
+fn check_dusktty_args(args: &[String]) -> Result<(), String> {
+    let use_plink = |position: usize, what: &str| {
+        Err(format!(
+            "dusktty로는 열 수 없는 접속입니다 ({position}번째 인자: {what}).\n\
+             dusktty는 -l, -pw, -P, [사용자@]호스트만 받습니다.\n\
+             이런 접속은 termhop.conf에서 `terminal = wezterm` 또는 `wt`로 바꾸면 plink가 처리합니다."
+        ))
+    };
+    let no_host = || Err("접속할 서버 주소가 없습니다.\n런처에 서버 주소가 설정돼 있는지 확인해 주세요.".to_string());
+    // The one positional argument, and whether it names a server (`""` and `user@` don't).
+    let mut host: Option<bool> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        let position = i + 1;
+        if DUSKTTY_VALUE_FLAGS.contains(&arg) {
+            i += 1;
+            let Some(value) = args.get(i) else {
+                // dusktty would reject it; a launcher template with an empty value at the end.
+                return Err(format!("{arg} 뒤에 값이 없습니다 ({position}번째 인자).\n런처의 접속 설정을 확인해 주세요."));
+            };
+            if arg == "-P" && !value.parse::<u16>().is_ok_and(|p| p != 0) {
+                return Err(format!(
+                    "-P 다음 값({}번째 인자)이 포트 번호(1~65535)가 아닙니다.\n런처의 포트 설정을 확인해 주세요.",
+                    i + 1
+                ));
+            }
+        } else if DUSKTTY_IGNORED_FLAGS.contains(&arg) {
+        } else if arg.starts_with('@') {
+            return use_plink(position, "저장된 세션");
+        } else if let Some((flag, what)) = PUTTY_ONLY_FLAGS.iter().find(|(f, _)| *f == arg) {
+            return use_plink(position, &format!("{flag}, {what}"));
+        } else if arg.starts_with('-') {
+            return use_plink(position, "지원하지 않는 옵션");
+        } else if host.is_some() {
+            return Err(format!(
+                "서버 주소 뒤에 인자가 더 있습니다 ({position}번째).\n\
+                 비밀번호에 공백이 있으면 런처가 따옴표 없이 넘겼을 수 있습니다.\n\
+                 원격 명령까지 넘기는 런처라면 termhop.conf에서 `terminal = wezterm` 또는 `wt`로 바꾸세요."
+            ));
+        } else {
+            host = Some(!arg.is_empty() && !arg.rsplit_once('@').is_some_and(|(_, h)| h.is_empty()));
+        }
+        i += 1;
+    }
+    if host != Some(true) {
+        return no_host();
+    }
+    Ok(())
+}
+
+fn beside_termhop() -> Option<PathBuf> {
+    let file = if cfg!(windows) { "dusktty.exe" } else { "dusktty" };
+    Some(env::current_exe().ok()?.parent()?.join(file)).filter(|p| p.is_file())
 }
 
 /// Windows Terminal re-joins the arguments after `--` into one command line, adding quotes
@@ -328,6 +434,58 @@ mod tests {
         assert!(plan(&cfg, &s(&["host"])).unwrap_err().contains("/no/such/plink"));
         let cfg = Config { plink: Some("".into()), ..Config::default() };
         assert!(plan(&cfg, &s(&["host"])).is_err());
+    }
+
+    #[test]
+    fn dusktty_plan_passes_putty_arguments_unchanged() {
+        let exe = existing();
+        let cfg = Config { terminal: Terminal::Dusktty, dusktty: Some(exe.clone()), ..Config::default() };
+        let args = s(&["-ssh", "-l", "user", "-pw", "-e --x=1", "-P", "2222", "example.com"]);
+        let steps = plan(&cfg, &args).unwrap();
+        assert_eq!(steps, vec![Step { program: exe, args, wait: false }]);
+    }
+
+    #[test]
+    fn dusktty_plan_needs_no_plink() {
+        let exe = existing();
+        let cfg = Config {
+            terminal: Terminal::Dusktty,
+            dusktty: Some(exe.clone()),
+            plink: Some("/no/such/plink".into()),
+            ..Config::default()
+        };
+        assert!(plan(&cfg, &s(&["user@host"])).is_ok());
+    }
+
+    #[test]
+    fn dusktty_refuses_what_it_cannot_open() {
+        let cfg = Config { terminal: Terminal::Dusktty, dusktty: Some(existing()), ..Config::default() };
+        let err = |args: &[&str]| plan(&cfg, &s(args)).unwrap_err();
+        assert!(err(&["@work"]).contains("1번째 인자: 저장된 세션"));
+        assert!(err(&["-load", "work"]).contains("1번째 인자: -load"));
+        assert!(err(&["-l", "u", "-i", "key.ppk", "host"]).contains("3번째 인자: -i, 키 파일"));
+        assert!(err(&["-telnet", "host"]).contains("1번째"));
+        assert!(err(&["-l", "u", "host", "extra"]).contains("4번째"));
+        // A value flag with nothing after it, as an empty template variable at the end leaves.
+        assert!(err(&["host", "-pw"]).contains("-pw 뒤에 값이 없습니다"));
+        assert!(err(&["-l", "u", "host", "-P"]).contains("4번째"));
+        assert!(err(&[""]).contains("서버 주소"));
+        assert!(err(&["-l", "u", ""]).contains("서버 주소"));
+        // An unquoted password piece is reported by position, never shown.
+        assert!(!err(&["-pw", "a", "-secret", "host"]).contains("secret"));
+        assert!(err(&["user@"]).contains("서버 주소"));
+        assert!(err(&["user@", "host"]).contains("2번째"));
+        assert!(err(&["-P", "0", "host"]).contains("2번째"));
+        assert!(err(&["-P", "ssh", "host"]).contains("2번째"));
+        assert!(plan(&cfg, &s(&["-P", "65535", "host"])).is_ok());
+        assert!(err(&["-l", "u"]).contains("서버 주소"));
+        assert!(err(&["-pw"]).contains("-pw 뒤에 값이 없습니다"));
+    }
+
+    #[test]
+    fn dusktty_explicit_path_must_exist() {
+        let cfg = Config { terminal: Terminal::Dusktty, dusktty: Some("/no/such/dusktty".into()), ..Config::default() };
+        assert!(plan(&cfg, &s(&["host"])).unwrap_err().contains("/no/such/dusktty"));
     }
 
     /// Windows Terminal's handling of the arguments after `--`: unescape `\;`, then join
