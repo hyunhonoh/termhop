@@ -53,7 +53,8 @@ fn usage() -> String {
          사용법: termhop [PuTTY 인자]\n\
          예: termhop -l user -P 22 example.com\n\n\
          실행하지 않고 명령만 보기: {DRY_RUN_FLAG}\n\n\
-         터미널 선택: termhop.conf의 terminal = wezterm | wt | dusktty\n\n\
+         터미널 선택: termhop.conf의 terminal = wezterm | wt | dusktty\n\
+         dusktty 안에서 plink로 열기: dusktty_ssh = plink\n\n\
          설정 파일 위치 (먼저 찾는 순서):\n{}",
         env!("CARGO_PKG_VERSION"),
         paths.join("\n")
